@@ -7,16 +7,30 @@ Keeps the Gemini API key server-side (never sent to the browser) and
 exposes a single endpoint the React frontend calls.
 """
 
+# after
 import os
 import io
+import asyncio
 import pdfplumber
-from fastapi import FastAPI, UploadFile, File, Form, HTTPException
+from fastapi import FastAPI, UploadFile, File, Form, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel
 
 from agent import run_agent
 
 app = FastAPI(title="ApplyBot API")
+
+AGENT_TIMEOUT_SECONDS = 110  # Gemini + web search can take a while; fail cleanly past this
+
+
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(request: Request, exc: Exception):
+    return JSONResponse(
+        status_code=500,
+        content={"detail": f"Unexpected server error: {exc}"},
+    )
 
 # Allow the local Vite dev server to call this API. Tighten this to your
 # actual deployed frontend origin before shipping publicly.
@@ -40,9 +54,18 @@ class AgentResult(BaseModel):
     parse_error: bool | None = None
 
 
+MAX_RESUME_FILE_BYTES = 8 * 1024 * 1024  # 8 MB
+
+
 def extract_pdf_text(file_bytes: bytes) -> str:
-    with pdfplumber.open(io.BytesIO(file_bytes)) as pdf:
-        return "\n".join(page.extract_text() or "" for page in pdf.pages)
+    try:
+        with pdfplumber.open(io.BytesIO(file_bytes)) as pdf:
+            return "\n".join(page.extract_text() or "" for page in pdf.pages)
+    except Exception as e:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Couldn't read that PDF ({e}). Try a different file or paste the resume text instead.",
+        )
 
 
 @app.get("/api/health")
@@ -50,6 +73,7 @@ def health():
     return {
         "ok": True,
         "gemini_key_set": bool(os.environ.get("GEMINI_API_KEY")),
+        "tavily_key_set": bool(os.environ.get("TAVILY_API_KEY")),
     }
 
 
@@ -68,7 +92,18 @@ async def apply(
     text = resume_text.strip()
     if resume_file is not None and not text:
         raw = await resume_file.read()
-        text = extract_pdf_text(raw)
+        if len(raw) > MAX_RESUME_FILE_BYTES:
+            raise HTTPException(
+                status_code=400,
+                detail="That PDF is too large (max 8MB). Try a smaller file or paste the text instead.",
+            )
+        text = extract_pdf_text(raw).strip()
+        if not text:
+            raise HTTPException(
+                status_code=400,
+                detail="Couldn't find any text in that PDF -- it may be a scanned image. "
+                       "Paste your resume text directly instead.",
+            )
 
     if not text or not job_description.strip():
         raise HTTPException(
@@ -77,7 +112,16 @@ async def apply(
         )
 
     try:
-        result = run_agent(text, job_description)
+        result = await asyncio.wait_for(
+            run_in_threadpool(run_agent, text, job_description),
+            timeout=AGENT_TIMEOUT_SECONDS,
+        )
+    except asyncio.TimeoutError:
+        raise HTTPException(
+            status_code=504,
+            detail="The agent took too long to respond. Please try again -- "
+                    "this can happen on the first request after the server has been idle.",
+        )
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Agent run failed: {e}")
 

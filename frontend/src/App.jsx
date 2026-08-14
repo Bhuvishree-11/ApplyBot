@@ -1,24 +1,57 @@
 import { useState } from 'react'
 import PrismBackground from './components/PrismBackground.jsx'
 
+
 const API_BASE = import.meta.env.VITE_API_BASE || 'http://localhost:8000'
+const MAX_RESUME_FILE_BYTES = 8 * 1024 * 1024
+const REQUEST_TIMEOUT_MS = 120000
+
+const LOADING_MESSAGES = [
+  'Researching the company…',
+  'Comparing your resume against the role…',
+  'Drafting your cover letter…',
+  'Still working — first request after idle time can take a bit longer…',
+]
 
 export default function App() {
   const [resumeText, setResumeText] = useState('')
   const [resumeFile, setResumeFile] = useState(null)
+  const [fileError, setFileError] = useState(null)
   const [jobDescription, setJobDescription] = useState('')
   const [loading, setLoading] = useState(false)
+  const [loadingMessageIndex, setLoadingMessageIndex] = useState(0)
   const [error, setError] = useState(null)
   const [result, setResult] = useState(null)
   const [openQuestion, setOpenQuestion] = useState(null)
 
-  const canSubmit = (resumeText.trim() || resumeFile) && jobDescription.trim() && !loading
+
+  const canSubmit = (resumeText.trim() || resumeFile) && jobDescription.trim() && !loading && !fileError
+
+  function handleFileChange(e) {
+    const file = e.target.files?.[0] || null
+    if (file && file.size > MAX_RESUME_FILE_BYTES) {
+      setFileError('That PDF is too large (max 8MB). Try a smaller file or paste the text instead.')
+      setResumeFile(null)
+      e.target.value = ''
+      return
+    }
+    setFileError(null)
+    setResumeFile(file)
+  }
 
   async function handleSubmit(e) {
     e.preventDefault()
     setError(null)
     setResult(null)
     setLoading(true)
+    setLoadingMessageIndex(0)
+
+    const messageInterval = setInterval(() => {
+      setLoadingMessageIndex((i) => Math.min(i + 1, LOADING_MESSAGES.length - 1))
+    }, 12000)
+
+    const controller = new AbortController()
+    const timeoutId = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS)
 
     const formData = new FormData()
     formData.append('job_description', jobDescription)
@@ -32,6 +65,7 @@ export default function App() {
       const res = await fetch(`${API_BASE}/api/apply`, {
         method: 'POST',
         body: formData,
+        signal: controller.signal,
       })
       if (!res.ok) {
         const body = await res.json().catch(() => ({}))
@@ -40,8 +74,22 @@ export default function App() {
       const data = await res.json()
       setResult(data)
     } catch (err) {
-      setError(err.message || 'Something went wrong.')
+      if (err.name === 'AbortError') {
+        setError(
+          'The request timed out. If this is the first run in a while, the server may still be ' +
+          'waking up (free-tier hosting spins down when idle) -- please try again.'
+        )
+      } else if (err instanceof TypeError) {
+        setError(
+          "Couldn't reach the server. Check your internet connection, or the backend may be " +
+          'temporarily down -- try again in a moment.'
+        )
+      } else {
+        setError(err.message || 'Something went wrong.')
+      }
     } finally {
+      clearTimeout(timeoutId)
+      clearInterval(messageInterval)
       setLoading(false)
     }
   }
@@ -74,11 +122,13 @@ export default function App() {
           <div className="grid-two">
             <div className="panel">
               <span className="panel-label">01 · Your resume</span>
+            
               <input
                 type="file"
                 accept="application/pdf"
-                onChange={(e) => setResumeFile(e.target.files?.[0] || null)}
+                onChange={handleFileChange}
               />
+              {fileError && <p className="file-hint" style={{ color: '#ff8a8a' }}>{fileError}</p>}
               <p className="file-hint">...or paste resume text directly below</p>
               <textarea
                 rows={7}
@@ -104,12 +154,17 @@ export default function App() {
           </button>
         </form>
 
+      
         {loading && (
           <div className="status-banner loading">
-            Agent is researching the company and drafting your materials…
+            {LOADING_MESSAGES[loadingMessageIndex]}
           </div>
         )}
-        {error && <div className="status-banner error">{error}</div>}
+        {error && (
+          <div className="status-banner error">
+            {error}
+          </div>
+        )}
 
         {result && !result.parse_error && (
           <div className="results">
@@ -130,7 +185,7 @@ export default function App() {
 
             <div className="match-gap-grid">
               <div>
-                <h2 className="section-title">✅ Genuine matches</h2>
+                <h2 className="section-title"> Genuine matches</h2>
                 <ul className="tag-list match">
                   {(result.matches || []).map((m, i) => (
                     <li key={i}>{m}</li>
@@ -138,7 +193,7 @@ export default function App() {
                 </ul>
               </div>
               <div>
-                <h2 className="section-title">⚠️ Honest gaps</h2>
+                <h2 className="section-title">Honest gaps</h2>
                 <ul className="tag-list gap">
                   {(result.gaps || []).map((g, i) => (
                     <li key={i}>{g}</li>

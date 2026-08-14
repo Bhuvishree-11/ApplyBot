@@ -2,7 +2,7 @@
 ApplyBot agent logic (Gemini). Same as the Streamlit version -- kept
 identical so behavior doesn't drift between the two frontends.
 """
-from tavily import TavilyClient
+
 import os
 import json
 from google import genai
@@ -12,8 +12,28 @@ client = genai.Client(api_key=os.environ.get("GEMINI_API_KEY"))
 
 MODEL_NAME = "gemini-3.6-flash"
 
+def web_search(query: str) -> str:
+    """Search the web for current information about a company -- recent news,
+    mission/values, products, or culture. Use this to find up-to-date, specific
+    facts to make a job application feel researched rather than generic.
 
-tavily_client = TavilyClient(api_key=os.environ.get("TAVILY_API_KEY"))
+    Args:
+        query: The search query, e.g. "Acme Corp recent news 2026"
+
+    Returns:
+        A JSON string of search results.
+    """
+    try:
+        results = tavily_client.search(query, max_results=5)
+        return json.dumps({
+            "query": query,
+            "results": [
+                {"title": r.get("title", ""), "snippet": r.get("content", "")}
+                for r in results.get("results", [])
+            ]
+        })
+    except Exception as e:
+        return json.dumps({"query": query, "results": [], "error": str(e)})
 
 
 def web_search(query: str) -> str:
