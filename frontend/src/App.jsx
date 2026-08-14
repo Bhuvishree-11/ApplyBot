@@ -149,7 +149,7 @@ export default function App() {
 
             <section>
               <h2 className="section-title" style={{ marginTop: '32px' }}>
-                🎤 Likely interview questions
+                  Likely interview questions
               </h2>
               <div className="qa-list">
                 {(result.interview_questions || []).map((q, i) => (
