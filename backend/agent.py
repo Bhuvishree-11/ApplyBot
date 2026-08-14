@@ -2,7 +2,7 @@
 ApplyBot agent logic (Gemini). Same as the Streamlit version -- kept
 identical so behavior doesn't drift between the two frontends.
 """
-
+from tavily import TavilyClient
 import os
 import json
 from google import genai
@@ -11,6 +11,9 @@ from google.genai import types
 client = genai.Client(api_key=os.environ.get("GEMINI_API_KEY"))
 
 MODEL_NAME = "gemini-3.6-flash"
+
+
+tavily_client = TavilyClient(api_key=os.environ.get("TAVILY_API_KEY"))
 
 
 def web_search(query: str) -> str:
@@ -24,14 +27,17 @@ def web_search(query: str) -> str:
     Returns:
         A JSON string of search results.
     """
-    # Replace this stub with a real call, e.g. Tavily or SerpAPI.
-    return json.dumps({
-        "query": query,
-        "results": [
-            {"title": "STUB RESULT - replace web_search() with a real API call",
-             "snippet": "Wire up Tavily or SerpAPI here."}
-        ]
-    })
+    try:
+        results = tavily_client.search(query, max_results=5)
+        return json.dumps({
+            "query": query,
+            "results": [
+                {"title": r.get("title", ""), "snippet": r.get("content", "")}
+                for r in results.get("results", [])
+            ]
+        })
+    except Exception as e:
+        return json.dumps({"query": query, "results": [], "error": str(e)})
 
 
 SYSTEM_PROMPT = """You are a career-application agent. Given a candidate's \
