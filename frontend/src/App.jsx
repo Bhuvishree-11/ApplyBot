@@ -40,59 +40,119 @@ export default function App() {
   }
 
   async function handleSubmit(e) {
-    e.preventDefault()
-    setError(null)
-    setResult(null)
-    setLoading(true)
-    setLoadingMessageIndex(0)
+  e.preventDefault()
 
-    const messageInterval = setInterval(() => {
-      setLoadingMessageIndex((i) => Math.min(i + 1, LOADING_MESSAGES.length - 1))
-    }, 12000)
+  setError(null)
+  setResult(null)
+  setLoading(true)
+  setLoadingMessageIndex(0)
 
-    const controller = new AbortController()
-    const timeoutId = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS)
+  const messageInterval = setInterval(() => {
+    setLoadingMessageIndex((i) =>
+      Math.min(i + 1, LOADING_MESSAGES.length - 1)
+    )
+  }, 12000)
 
-    const formData = new FormData()
-    formData.append('job_description', jobDescription)
-    if (resumeText.trim()) {
-      formData.append('resume_text', resumeText)
-    } else if (resumeFile) {
-      formData.append('resume_file', resumeFile)
-    }
+  const controller = new AbortController()
+  const timeoutId = setTimeout(
+    () => controller.abort(),
+    REQUEST_TIMEOUT_MS
+  )
 
-    try {
-      const res = await fetch(`${API_BASE}/api/apply`, {
-        method: 'POST',
-        body: formData,
-        signal: controller.signal,
-      })
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}))
-        throw new Error(body.detail || `Request failed (${res.status})`)
-      }
-      const data = await res.json()
-      setResult(data)
-    } catch (err) {
-      if (err.name === 'AbortError') {
-        setError(
-          'The request timed out. If this is the first run in a while, the server may still be ' +
-          'waking up (free-tier hosting spins down when idle) -- please try again.'
-        )
-      } else if (err instanceof TypeError) {
-        setError(
-          "Couldn't reach the server. Check your internet connection, or the backend may be " +
-          'temporarily down -- try again in a moment.'
-        )
-      } else {
-        setError(err.message || 'Something went wrong.')
-      }
-    } finally {
-      clearTimeout(timeoutId)
-      clearInterval(messageInterval)
-      setLoading(false)
-    }
+  const formData = new FormData()
+  formData.append('job_description', jobDescription)
+
+  if (resumeText.trim()) {
+    formData.append('resume_text', resumeText)
+  } else if (resumeFile) {
+    formData.append('resume_file', resumeFile)
   }
+
+  try {
+    const res = await fetch(`${API_BASE}/api/apply`, {
+      method: 'POST',
+      body: formData,
+      signal: controller.signal,
+    })
+
+    const body = await res.json().catch(() => ({}))
+
+    // -----------------------------
+    // Handle API errors
+    // -----------------------------
+    if (!res.ok) {
+
+      // Gemini quota / rate limit
+      if (res.status === 429) {
+        throw new Error(
+          body?.detail?.message ||
+          "ApplyBot's AI usage limit has been reached. Please try again later."
+        )
+      }
+
+      // Backend validation errors
+      if (res.status === 400) {
+        throw new Error(
+          typeof body?.detail === 'string'
+            ? body.detail
+            : body?.detail?.message ||
+              'Please check your resume and job description.'
+        )
+      }
+
+      // Backend timeout
+      if (res.status === 504) {
+        throw new Error(
+          body?.detail?.message ||
+          'The AI agent took too long to respond. Please try again.'
+        )
+      }
+
+      // Generic backend error
+      throw new Error(
+        typeof body?.detail === 'string'
+          ? body.detail
+          : body?.detail?.message ||
+            `Request failed (${res.status})`
+      )
+    }
+
+    // -----------------------------
+    // Successful response
+    // -----------------------------
+    const data = body
+    setResult(data)
+
+  } catch (err) {
+
+    if (err.name === 'AbortError') {
+
+      setError(
+        'The request timed out. If this is the first run in a while, ' +
+        'the server may still be waking up. Please try again.'
+      )
+
+    } else if (err instanceof TypeError) {
+
+      setError(
+        "Couldn't reach the server. Check your internet connection, " +
+        'or the backend may be temporarily down. Try again in a moment.'
+      )
+
+    } else {
+
+      setError(
+        err.message || 'Something went wrong. Please try again.'
+      )
+    }
+
+  } finally {
+
+    clearTimeout(timeoutId)
+    clearInterval(messageInterval)
+    setLoading(false)
+  }
+}
 
   function downloadCoverLetter() {
     const blob = new Blob([result.cover_letter], { type: 'text/plain' })

@@ -141,7 +141,7 @@ async def apply(
             detail="The agent took too long to respond. Please try again -- "
                     "this can happen on the first request after the server has been idle.",
         )
-        except Exception as e:
+    except Exception as e:
         if is_gemini_quota_error(e):
             raise HTTPException(
                 status_code=429,
