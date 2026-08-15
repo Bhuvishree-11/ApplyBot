@@ -24,6 +24,25 @@ app = FastAPI(title="ApplyBot API")
 
 AGENT_TIMEOUT_SECONDS = 110  # Gemini + web search can take a while; fail cleanly past this
 
+def is_gemini_quota_error(exc: Exception) -> bool:
+    """Return True when Gemini reports a rate-limit or quota error."""
+
+    status_code = getattr(exc, "status_code", None)
+
+    if status_code == 429:
+        return True
+
+    message = str(exc).lower()
+
+    quota_keywords = (
+        "resource_exhausted",
+        "quota exceeded",
+        "quota_exceeded",
+        "rate_limit_exceeded",
+        "too many requests",
+    )
+
+    return any(keyword in message for keyword in quota_keywords)
 
 @app.exception_handler(Exception)
 async def unhandled_exception_handler(request: Request, exc: Exception):
@@ -102,7 +121,7 @@ async def apply(
             raise HTTPException(
                 status_code=400,
                 detail="Couldn't find any text in that PDF -- it may be a scanned image. "
-                       "Paste your resume text directly instead.",
+                        "Paste your resume text directly instead.",
             )
 
     if not text or not job_description.strip():
@@ -122,7 +141,28 @@ async def apply(
             detail="The agent took too long to respond. Please try again -- "
                     "this can happen on the first request after the server has been idle.",
         )
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Agent run failed: {e}")
+        except Exception as e:
+        if is_gemini_quota_error(e):
+            raise HTTPException(
+                status_code=429,
+                detail={
+                    "code": "AI_QUOTA_EXCEEDED",
+                    "message": (
+                        "ApplyBot's AI usage limit has been reached. "
+                        "Please try again later."
+                    ),
+                },
+                headers={"Retry-After": "60"},
+            )
 
+        # Don't expose internal exception details to users.
+        print(f"Agent error: {e}")
+
+        raise HTTPException(
+            status_code=500,
+            detail={
+                "code": "AGENT_ERROR",
+                "message": "Something went wrong while running ApplyBot.",
+            },
+        )
     return result
