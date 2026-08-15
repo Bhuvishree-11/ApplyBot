@@ -3,6 +3,7 @@ import PrismBackground from './components/PrismBackground.jsx'
 
 
 const API_BASE = import.meta.env.VITE_API_BASE || 'http://localhost:8000'
+console.log('API_BASE:', API_BASE)
 const MAX_RESUME_FILE_BYTES = 8 * 1024 * 1024
 const REQUEST_TIMEOUT_MS = 120000
 
